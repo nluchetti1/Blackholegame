@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Singularity Escape: Binary Merger</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #020205;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            touch-action: none;
+        }
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+        }
+        canvas {
+            display: block;
+        }
+        .ui-overlay {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            right: 20px;
+            color: white;
+            pointer-events: none;
+            text-shadow: 0 0 10px rgba(0,0,0,0.8);
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+        }
+        #menu, #game-over, #win-screen {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(5, 5, 15, 0.95);
+            padding: 2.5rem;
+            border-radius: 1rem;
+            border: 2px solid #334155;
+            text-align: center;
+            color: white;
+            min-width: 320px;
+            z-index: 10;
+            backdrop-filter: blur(12px);
+            box-shadow: 0 0 40px rgba(0,0,0,0.8);
+        }
+        .btn {
+            background: #2563eb;
+            color: white;
+            padding: 0.75rem 1.5rem;
+            border-radius: 0.5rem;
+            border: none;
+            cursor: pointer;
+            font-weight: bold;
+            margin-top: 1rem;
+            transition: all 0.2s;
+            pointer-events: auto;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        .btn:hover {
+            background: #3b82f6;
+            transform: scale(1.05);
+        }
+        .hidden {
+            display: none !important;
+        }
+        .warning-text {
+            color: #f87171;
+            animation: blink 0.4s infinite;
+        }
+        @keyframes blink {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.4; }
+        }
+        .shake {
+            animation: shake 0.3s cubic-bezier(.36,.07,.19,.97) both;
+        }
+        @keyframes shake {
+            10%, 90% { transform: translate3d(-2px, 0, 0); }
+            20%, 80% { transform: translate3d(4px, 0, 0); }
+            30%, 50%, 70% { transform: translate3d(-8px, 0, 0); }
+            40%, 60% { transform: translate3d(8px, 0, 0); }
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="gameCanvas"></canvas>
+    
+    <div class="ui-overlay">
+        <div>
+            <div class="text-2xl font-bold tracking-widest">STABILITY: <span id="score">0</span>s</div>
+            <div id="status-msg" class="text-xs font-bold mt-1 text-blue-400 font-mono">SYSTEMS NOMINAL</div>
+            <div id="boost-status" class="text-xs font-bold text-cyan-300 hidden">BOOST CORE ACTIVE</div>
+        </div>
+        <div class="text-right">
+            <div class="text-sm opacity-70">ESCAPE IN:</div>
+            <div class="text-xl font-bold text-blue-400 font-mono"><span id="timer-to-win">60</span>s</div>
+        </div>
+    </div>
+
+    <!-- Main Menu -->
+    <div id="menu">
+        <h1 class="text-4xl font-black mb-4 bg-gradient-to-r from-blue-400 to-indigo-600 bg-clip-text text-transparent">SINGULARITY</h1>
+        <p class="mb-4 text-gray-300">Survive for 60 seconds. Binary merger incoming.</p>
+        <div class="text-xs text-gray-500 mb-6 text-left space-y-2">
+            <p>• <b class="text-white">Thrust:</b> Hold to move toward cursor.</p>
+            <p>• <b class="text-red-400">Inversion:</b> Visual space flips, but controls stay the same.</p>
+            <p>• <b class="text-purple-400">Waves:</b> Non-lethal kinetic ripples. They will toss your ship around!</p>
+        </div>
+        <button class="btn w-full" onclick="startGame()">INITIATE PILOT</button>
+    </div>
+
+    <!-- Game Over -->
+    <div id="game-over" class="hidden">
+        <h2 class="text-3xl font-bold text-red-500 mb-2">VESSEL LOST</h2>
+        <p id="fail-msg" class="text-gray-300 mb-4">Crushed by gravitational shear.</p>
+        <button class="btn w-full" onclick="startGame()">RECLONE PILOT</button>
+    </div>
+
+    <!-- Win Screen -->
+    <div id="win-screen" class="hidden">
+        <h2 class="text-3xl font-bold text-green-400 mb-2">ESCAPE VELOCITY</h2>
+        <p class="text-gray-300 mb-4">You survived the binary merger. Mission complete.</p>
+        <button class="btn w-full" onclick="startGame()">NEW MISSION</button>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const container = document.getElementById('game-container');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const timerToWinEl = document.getElementById('timer-to-win');
+    const boostStatusEl = document.getElementById('boost-status');
+    const statusMsgEl = document.getElementById('status-msg');
+    const menuEl = document.getElementById('menu');
+    const gameOverEl = document.getElementById('game-over');
+    const winScreenEl = document.getElementById('win-screen');
+    const failMsgEl = document.getElementById('fail-msg');
+
+    let animationId;
+    let gameState = 'MENU'; 
+    let startTime;
+    let lastBoosterSpawn = 0;
+    let lastWaveSpawn = 0;
+
+    const SHIP_THRUST_NORMAL = 0.42;
+    const SHIP_THRUST_BOOST = 0.95;
+    const FRICTION = 0.96;
+    const BLACK_HOLE_MASS = 1350;
+    const WIN_TIME = 60;
+    const BOOSTER_SPAWN_RATE = 4000;
+    const WAVE_SPAWN_RATE = 2800;
+    
+    let player = {
+        x: 0, y: 0, vx: 0, vy: 0, radius: 10, angle: 0, boostTimeLeft: 0, targetAngle: 0
+    };
+
+    let input = { x: 0, y: 0, active: false };
+    let stars = [];
+    let accretionParticles = [];
+    let boosters = [];
+    let gravityWaves = [];
+    
+    let worldRotation = 0;
+    let isReversed = false;
+    let binaryActive = false;
+    let bh1 = { x: 0, y: 0, radius: 40, horizon: 70, angle: 0 };
+    let bh2 = { x: 0, y: 0, radius: 28, horizon: 55, angle: Math.PI };
+
+    function initStars() {
+        stars = [];
+        const count = 200;
+        for (let i = 0; i < count; i++) {
+            stars.push({
+                x: (Math.random() - 0.5) * 3000,
+                y: (Math.random() - 0.5) * 3000,
+                size: Math.random() * 2 + 0.5,
+                opacity: Math.random()
+            });
+        }
+    }
+
+    function initAccretionDisk() {
+        accretionParticles = [];
+        for (let i = 0; i < 150; i++) {
+            accretionParticles.push({
+                angle: Math.random() * Math.PI * 2,
+                dist: 85 + Math.random() * 160,
+                speed: 0.01 + Math.random() * 0.02,
+                size: 1 + Math.random() * 1.5,
+                color: `hsl(${15 + Math.random() * 45}, 100%, 70%)`
+            });
+        }
+    }
+
+    function spawnBooster() {
+        const side = Math.floor(Math.random() * 4);
+        let bx, by;
+        if (side === 0) { bx = Math.random() * canvas.width; by = -20; }
+        else if (side === 1) { bx = Math.random() * canvas.width; by = canvas.height + 20; }
+        else if (side === 2) { bx = -20; by = Math.random() * canvas.height; }
+        else { bx = canvas.width + 20; by = Math.random() * canvas.height; }
+
+        boosters.push({
+            x: bx, y: by, vx: 0, vy: 0, radius: 14, pulse: 0
+        });
+    }
+
+    function spawnWave() {
+        gravityWaves.push({ radius: 10, speed: 5.2, alpha: 1, hasHit: false });
+    }
+
+    function resize() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        initStars();
+    }
+
+    window.addEventListener('resize', resize);
+    const updateInput = (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+        const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+        input.x = clientX - rect.left;
+        input.y = clientY - rect.top;
+    };
+    window.addEventListener('mousemove', updateInput);
+    window.addEventListener('mousedown', (e) => { updateInput(e); input.active = true; });
+    window.addEventListener('mouseup', () => input.active = false);
+    window.addEventListener('touchstart', (e) => { e.preventDefault(); updateInput(e); input.active = true; });
+    window.addEventListener('touchmove', (e) => { e.preventDefault(); updateInput(e); });
+    window.addEventListener('touchend', () => input.active = false);
+
+    function triggerShake() {
+        container.classList.remove('shake');
+        void container.offsetWidth; // trigger reflow
+        container.classList.add('shake');
+    }
+
+    function startGame() {
+        gameState = 'PLAYING';
+        menuEl.classList.add('hidden');
+        gameOverEl.classList.add('hidden');
+        winScreenEl.classList.add('hidden');
+        container.classList.remove('shake');
+        
+        player.x = 80;
+        player.y = 80;
+        player.vx = 7; 
+        player.vy = 2; 
+        player.boostTimeLeft = 0;
+        
+        boosters = [];
+        gravityWaves = [];
+        worldRotation = 0;
+        isReversed = false;
+        binaryActive = false;
+        startTime = Date.now();
+        lastBoosterSpawn = Date.now();
+        lastWaveSpawn = Date.now();
+        initAccretionDisk();
+        
+        if (animationId) cancelAnimationFrame(animationId);
+        requestAnimationFrame(gameLoop);
+    }
+
+    function drawBlackHole(bh, color1, color2) {
+        const cx = bh.x;
+        const cy = bh.y;
+
+        const glow = ctx.createRadialGradient(cx, cy, bh.horizon, cx, cy, bh.horizon * 4.5);
+        glow.addColorStop(0, color1);
+        glow.addColorStop(0.4, color2);
+        glow.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath(); ctx.arc(cx, cy, bh.horizon * 4.5, 0, Math.PI * 2); ctx.fill();
+
+        accretionParticles.forEach(p => {
+            const rotSpeed = isReversed ? -p.speed : p.speed;
+            p.angle += rotSpeed;
+            const px = cx + Math.cos(p.angle) * p.dist;
+            const py = cy + Math.sin(p.angle) * p.dist;
+            ctx.fillStyle = p.color;
+            ctx.beginPath(); ctx.arc(px, py, p.size, 0, Math.PI * 2); ctx.fill();
+        });
+
+        ctx.strokeStyle = 'rgba(255, 30, 0, 0.4)';
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.arc(cx, cy, bh.horizon, 0, Math.PI * 2); ctx.stroke();
+
+        ctx.fillStyle = 'black';
+        ctx.shadowBlur = 15;
+        ctx.shadowColor = isReversed ? '#ff00ff' : '#00ffff';
+        ctx.beginPath(); ctx.arc(cx, cy, bh.radius, 0, Math.PI * 2); ctx.fill();
+        ctx.shadowBlur = 0;
+    }
+
+    function update() {
+        if (gameState !== 'PLAYING') return;
+
+        const now = Date.now();
+        const timeElapsed = (now - startTime) / 1000;
+        const centerX = canvas.width / 2;
+        const centerY = canvas.height / 2;
+
+        if (timeElapsed >= WIN_TIME) { 
+            gameState = 'WIN'; 
+            winScreenEl.classList.remove('hidden'); 
+            return; 
+        }
+
+        const cycle = Math.floor(timeElapsed / 15);
+        const newReversed = cycle % 2 !== 0;
+        if (newReversed !== isReversed) {
+            isReversed = newReversed;
+            statusMsgEl.innerText = isReversed ? "SPATIAL INVERSION ACTIVE" : "SYSTEMS NOMINAL";
+            statusMsgEl.className = isReversed ? "text-xs font-bold mt-1 warning-text font-mono" : "text-xs font-bold mt-1 text-blue-400 font-mono";
+        }
+        
+        if (timeElapsed > 30) binaryActive = true;
+
+        if (!binaryActive) {
+            bh1.x = centerX; bh1.y = centerY;
+        } else {
+            const orbitRadius = Math.max(25, 180 - (timeElapsed - 30) * 4);
+            const orbitSpeed = 0.015 + (timeElapsed - 30) * 0.004;
+            bh1.angle += orbitSpeed;
+            bh2.angle += orbitSpeed;
+            bh1.x = centerX + Math.cos(bh1.angle) * orbitRadius;
+            bh1.y = centerY + Math.sin(bh1.angle) * orbitRadius;
+            bh2.x = centerX + Math.cos(bh2.angle) * orbitRadius;
+            bh2.y = centerY + Math.sin(bh2.angle) * orbitRadius;
+
+            if (now - lastWaveSpawn > WAVE_SPAWN_RATE - (timeElapsed - 30) * 40) {
+                spawnWave();
+                lastWaveSpawn = now;
+            }
+        }
+
+        if (now - lastBoosterSpawn > BOOSTER_SPAWN_RATE) { spawnBooster(); lastBoosterSpawn = now; }
+
+        const pullFrom = (bh) => {
+            const dx = bh.x - player.x;
+            const dy = bh.y - player.y;
+            const distSq = dx * dx + dy * dy;
+            const dist = Math.sqrt(distSq);
+            
+            const protection = timeElapsed < 1.0 ? 0.4 : 1.0;
+            const force = (BLACK_HOLE_MASS * (bh.radius/40) * protection) / Math.max(distSq, 800);
+            const angle = Math.atan2(dy, dx);
+            
+            if (!isNaN(force)) {
+                player.vx += Math.cos(angle) * force;
+                player.vy += Math.sin(angle) * force;
+            }
+
+            if (dist < bh.horizon) {
+                failMsgEl.innerText = binaryActive ? "Vessel lost in binary flux." : "Spaghettification complete.";
+                gameState = 'GAMEOVER'; gameOverEl.classList.remove('hidden');
+            }
+        };
+        pullFrom(bh1);
+        if (binaryActive) pullFrom(bh2);
+
+        // Control Logic
+        player.targetAngle = Math.atan2(input.y - player.y, input.x - player.x);
+        player.angle = player.targetAngle;
+
+        if (input.active) {
+            const thrust = player.boostTimeLeft > 0 ? SHIP_THRUST_BOOST : SHIP_THRUST_NORMAL;
+            player.vx += Math.cos(player.targetAngle) * thrust;
+            player.vy += Math.sin(player.targetAngle) * thrust;
+        }
+
+        player.vx *= FRICTION; player.vy *= FRICTION;
+        player.x += player.vx; player.y += player.vy;
+
+        const buffer = 40;
+        if (player.x < buffer) { player.x = buffer; player.vx *= -0.5; }
+        if (player.x > canvas.width - buffer) { player.x = canvas.width - buffer; player.vx *= -0.5; }
+        if (player.y < buffer) { player.y = buffer; player.vy *= -0.5; }
+        if (player.y > canvas.height - buffer) { player.y = canvas.height - buffer; player.vy *= -0.5; }
+
+        for (let i = boosters.length - 1; i >= 0; i--) {
+            let b = boosters[i];
+            const dx = centerX - b.x; const dy = centerY - b.y;
+            const dist = Math.sqrt(dx*dx + dy*dy);
+            b.vx += (dx/dist) * 0.15; b.vy += (dy/dist) * 0.15;
+            b.x += b.vx; b.y += b.vy; b.pulse += 0.1;
+            const pdx = b.x - player.x; const pdy = b.y - player.y;
+            if (Math.sqrt(pdx*pdx + pdy*pdy) < player.radius + b.radius) {
+                player.boostTimeLeft = 3500; boosters.splice(i, 1);
+            } else if (dist < 40) boosters.splice(i, 1);
+        }
+        player.boostTimeLeft = Math.max(0, player.boostTimeLeft - 16);
+        boostStatusEl.classList.toggle('hidden', player.boostTimeLeft <= 0);
+
+        // Gravity Waves: CHAOTIC BOUNCE (Non-lethal)
+        for (let i = gravityWaves.length - 1; i >= 0; i--) {
+            let w = gravityWaves[i];
+            w.radius += w.speed;
+            w.alpha -= 0.005;
+            if (w.alpha <= 0) { gravityWaves.splice(i, 1); continue; }
+            
+            const dx = player.x - centerX;
+            const dy = player.y - centerY;
+            const dist = Math.sqrt(dx*dx + dy*dy);
+            
+            // Kinetic collision with wave ripple
+            if (!w.hasHit && Math.abs(dist - w.radius) < 30) {
+                triggerShake();
+                const pushAngle = Math.atan2(dy, dx);
+                // Massive kinetic impulse
+                const impulse = 12; 
+                player.vx += Math.cos(pushAngle) * impulse;
+                player.vy += Math.sin(pushAngle) * impulse;
+                w.hasHit = true; // Only hit once per wave pass
+            }
+        }
+
+        if (isReversed) worldRotation += 0.007;
+        else worldRotation -= 0.002;
+
+        scoreEl.innerText = timeElapsed.toFixed(1);
+        timerToWinEl.innerText = Math.max(0, (WIN_TIME - timeElapsed)).toFixed(0);
+    }
+
+    function drawWaves() {
+        const centerX = canvas.width / 2;
+        const centerY = canvas.height / 2;
+        gravityWaves.forEach(w => {
+            ctx.strokeStyle = `rgba(147, 51, 234, ${w.alpha * 0.8})`;
+            ctx.lineWidth = 12;
+            ctx.beginPath(); ctx.arc(centerX, centerY, w.radius, 0, Math.PI * 2); ctx.stroke();
+            
+            ctx.strokeStyle = `rgba(192, 132, 252, ${w.alpha * 0.4})`;
+            ctx.lineWidth = 4;
+            ctx.beginPath(); ctx.arc(centerX, centerY, w.radius - 8, 0, Math.PI * 2); ctx.stroke();
+        });
+    }
+
+    function drawStars() {
+        ctx.save();
+        ctx.translate(canvas.width/2, canvas.height/2);
+        ctx.rotate(worldRotation);
+        stars.forEach(s => {
+            ctx.fillStyle = `rgba(255, 255, 255, ${s.opacity})`;
+            ctx.beginPath(); ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2); ctx.fill();
+            s.opacity += (Math.random() - 0.5) * 0.03;
+            s.opacity = Math.max(0.2, Math.min(0.9, s.opacity));
+        });
+        ctx.restore();
+    }
+
+    function drawPlayer() {
+        if (input.active) {
+            ctx.beginPath();
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
+            ctx.setLineDash([4, 4]);
+            ctx.moveTo(player.x, player.y);
+            ctx.lineTo(player.x + Math.cos(player.targetAngle) * 80, player.y + Math.sin(player.targetAngle) * 80);
+            ctx.stroke();
+            ctx.setLineDash([]);
+        }
+
+        ctx.save();
+        ctx.translate(player.x, player.y);
+        ctx.rotate(player.angle);
+        const isBoosting = player.boostTimeLeft > 0;
+        
+        if (input.active) {
+            ctx.fillStyle = isBoosting ? '#67e8f9' : '#3b82f6';
+            ctx.shadowBlur = isBoosting ? 25 : 12;
+            ctx.shadowColor = ctx.fillStyle;
+            ctx.beginPath(); ctx.moveTo(-10, 0); 
+            ctx.lineTo(-28 - (isBoosting ? 30 : 15) * Math.random(), 0); 
+            ctx.lineTo(-10, 7); ctx.fill();
+            ctx.shadowBlur = 0;
+        }
+
+        ctx.fillStyle = isBoosting ? '#cffafe' : 'white';
+        if (isBoosting) { ctx.shadowBlur = 20; ctx.shadowColor = '#22d3ee'; }
+        ctx.beginPath(); 
+        ctx.moveTo(14, 0); ctx.lineTo(-10, -9); ctx.lineTo(-6, 0); ctx.lineTo(-10, 9); 
+        ctx.closePath(); ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.restore();
+    }
+
+    function drawBoosters() {
+        boosters.forEach(b => {
+            const glow = 15 + Math.sin(b.pulse) * 10;
+            ctx.shadowBlur = glow; ctx.shadowColor = '#06b6d4';
+            ctx.fillStyle = '#22d3ee'; ctx.beginPath(); ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = 'white'; ctx.beginPath(); ctx.arc(b.x, b.y, b.radius * 0.4, 0, Math.PI * 2); ctx.fill();
+            ctx.shadowBlur = 0;
+        });
+    }
+
+    function gameLoop() {
+        ctx.fillStyle = '#020205'; ctx.fillRect(0,0,canvas.width,canvas.height);
+        drawStars();
+        drawWaves();
+        if (binaryActive) drawBlackHole(bh2, 'rgba(126, 34, 206, 0.45)', 'rgba(55, 48, 163, 0.2)');
+        drawBlackHole(bh1, 'rgba(251, 146, 60, 0.45)', 'rgba(99, 102, 241, 0.2)');
+        
+        if (gameState === 'PLAYING') {
+            update(); drawBoosters(); drawPlayer();
+        }
+        animationId = requestAnimationFrame(gameLoop);
+    }
+
+    resize();
+    initStars();
+    initAccretionDisk();
+</script>
+</body>
+</html>
+
