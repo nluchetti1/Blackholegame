@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Singularity Escape: Binary Merger</title>
+    <title>Singularity: Multi-Sector Escape</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
         body {
@@ -34,7 +34,7 @@
             justify-content: space-between;
             align-items: flex-start;
         }
-        #menu, #game-over, #win-screen {
+        #menu, #game-over, #level-complete, #final-win {
             position: absolute;
             top: 50%;
             left: 50%;
@@ -45,10 +45,10 @@
             border: 2px solid #334155;
             text-align: center;
             color: white;
-            min-width: 320px;
+            min-width: 340px;
             z-index: 10;
             backdrop-filter: blur(12px);
-            box-shadow: 0 0 40px rgba(0,0,0,0.8);
+            box-shadow: 0 0 50px rgba(0,0,0,0.9);
         }
         .btn {
             background: #2563eb;
@@ -67,6 +67,9 @@
         .btn:hover {
             background: #3b82f6;
             transform: scale(1.05);
+        }
+        .btn-secondary {
+            background: #475569;
         }
         .hidden {
             display: none !important;
@@ -88,81 +91,115 @@
             30%, 50%, 70% { transform: translate3d(-8px, 0, 0); }
             40%, 60% { transform: translate3d(8px, 0, 0); }
         }
+        #warp-flash {
+            position: absolute;
+            inset: 0;
+            background: white;
+            opacity: 0;
+            pointer-events: none;
+            z-index: 5;
+            transition: opacity 0.1s;
+        }
     </style>
 </head>
 <body>
 
 <div id="game-container">
+    <div id="warp-flash"></div>
     <canvas id="gameCanvas"></canvas>
     
     <div class="ui-overlay">
         <div>
+            <div class="text-xs opacity-50 font-mono">SECTOR: <span id="ui-sector">1</span>/5</div>
             <div class="text-2xl font-bold tracking-widest">STABILITY: <span id="score">0</span>s</div>
             <div id="status-msg" class="text-xs font-bold mt-1 text-blue-400 font-mono">SYSTEMS NOMINAL</div>
-            <div id="boost-status" class="text-xs font-bold text-cyan-300 hidden">BOOST CORE ACTIVE</div>
         </div>
         <div class="text-right">
             <div class="text-sm opacity-70">ESCAPE IN:</div>
             <div class="text-xl font-bold text-blue-400 font-mono"><span id="timer-to-win">60</span>s</div>
+            <div id="boost-status" class="text-xs font-bold text-cyan-300 mt-1 hidden">BOOST CORE ACTIVE</div>
         </div>
     </div>
 
     <!-- Main Menu -->
     <div id="menu">
         <h1 class="text-4xl font-black mb-4 bg-gradient-to-r from-blue-400 to-indigo-600 bg-clip-text text-transparent">SINGULARITY</h1>
-        <p class="mb-4 text-gray-300">Survive for 60 seconds. Binary merger incoming.</p>
+        <p class="mb-4 text-gray-300">Survive the gravitational well across 5 sectors to reach safety.</p>
         <div class="text-xs text-gray-500 mb-6 text-left space-y-2">
             <p>• <b class="text-white">Thrust:</b> Hold to move toward cursor.</p>
-            <p>• <b class="text-red-400">Inversion:</b> Visual space flips, but controls stay the same.</p>
-            <p>• <b class="text-purple-400">Waves:</b> Non-lethal kinetic ripples. They will toss your ship around!</p>
+            <p>• <b class="text-purple-400">Waves:</b> Kinetic ripples that toss your ship.</p>
+            <p>• <b class="text-cyan-300">Wormholes:</b> Teleport to safety (Sectors 3+).</p>
         </div>
-        <button class="btn w-full" onclick="startGame()">INITIATE PILOT</button>
+        <button class="btn w-full" onclick="startLevel(1)">INITIATE SECTOR 1</button>
+    </div>
+
+    <!-- Level Complete -->
+    <div id="level-complete" class="hidden">
+        <h2 class="text-3xl font-bold text-blue-400 mb-2">SECTOR CLEAR</h2>
+        <p class="text-gray-300 mb-4">Escape velocity achieved for Sector <span id="clear-sector-num">1</span>.</p>
+        <button id="next-level-btn" class="btn w-full">PROCEED TO NEXT SECTOR</button>
+    </div>
+
+    <!-- Final Win -->
+    <div id="final-win" class="hidden">
+        <h2 class="text-4xl font-black text-green-400 mb-2">MISSION SUCCESS</h2>
+        <p class="text-gray-300 mb-6">You have successfully navigated all 5 sectors and left the singularity cluster.</p>
+        <button class="btn w-full" onclick="resetCampaign()">REPLAY CAMPAIGN</button>
     </div>
 
     <!-- Game Over -->
     <div id="game-over" class="hidden">
         <h2 class="text-3xl font-bold text-red-500 mb-2">VESSEL LOST</h2>
         <p id="fail-msg" class="text-gray-300 mb-4">Crushed by gravitational shear.</p>
-        <button class="btn w-full" onclick="startGame()">RECLONE PILOT</button>
-    </div>
-
-    <!-- Win Screen -->
-    <div id="win-screen" class="hidden">
-        <h2 class="text-3xl font-bold text-green-400 mb-2">ESCAPE VELOCITY</h2>
-        <p class="text-gray-300 mb-4">You survived the binary merger. Mission complete.</p>
-        <button class="btn w-full" onclick="startGame()">NEW MISSION</button>
+        <button class="btn w-full" onclick="retryLevel()">RETRY SECTOR</button>
+        <button class="btn btn-secondary w-full" onclick="resetCampaign()">MAIN MENU</button>
     </div>
 </div>
 
 <script>
     const canvas = document.getElementById('gameCanvas');
     const container = document.getElementById('game-container');
+    const warpFlash = document.getElementById('warp-flash');
     const ctx = canvas.getContext('2d');
+    
+    // UI Elements
     const scoreEl = document.getElementById('score');
     const timerToWinEl = document.getElementById('timer-to-win');
+    const sectorEl = document.getElementById('ui-sector');
     const boostStatusEl = document.getElementById('boost-status');
     const statusMsgEl = document.getElementById('status-msg');
     const menuEl = document.getElementById('menu');
     const gameOverEl = document.getElementById('game-over');
-    const winScreenEl = document.getElementById('win-screen');
+    const levelCompleteEl = document.getElementById('level-complete');
+    const finalWinEl = document.getElementById('final-win');
+    const clearSectorNumEl = document.getElementById('clear-sector-num');
+    const nextLevelBtn = document.getElementById('next-level-btn');
     const failMsgEl = document.getElementById('fail-msg');
 
+    // Level Configurations
+    const LEVELS = {
+        1: { mass: 1100, binaryAt: 999, wavesAt: 40, waveFreq: 4000, wormholes: false, survival: 30 },
+        2: { mass: 1300, binaryAt: 20, wavesAt: 30, waveFreq: 3500, wormholes: false, survival: 45 },
+        3: { mass: 1500, binaryAt: 15, wavesAt: 20, waveFreq: 3000, wormholes: true, wormFreq: 8000, survival: 50 },
+        4: { mass: 1700, binaryAt: 10, wavesAt: 15, waveFreq: 2500, wormholes: true, wormFreq: 6000, survival: 60 },
+        5: { mass: 1900, binaryAt: 0, wavesAt: 5, waveFreq: 2000, wormholes: true, wormFreq: 5000, survival: 60 }
+    };
+
+    let currentLevel = 1;
     let animationId;
     let gameState = 'MENU'; 
     let startTime;
     let lastBoosterSpawn = 0;
     let lastWaveSpawn = 0;
+    let lastWormholeSpawn = 0;
 
-    const SHIP_THRUST_NORMAL = 0.42;
-    const SHIP_THRUST_BOOST = 0.95;
+    const SHIP_THRUST_NORMAL = 0.45;
+    const SHIP_THRUST_BOOST = 0.98;
     const FRICTION = 0.96;
-    const BLACK_HOLE_MASS = 1350;
-    const WIN_TIME = 60;
     const BOOSTER_SPAWN_RATE = 4000;
-    const WAVE_SPAWN_RATE = 2800;
     
     let player = {
-        x: 0, y: 0, vx: 0, vy: 0, radius: 10, angle: 0, boostTimeLeft: 0, targetAngle: 0
+        x: 0, y: 0, vx: 0, vy: 0, radius: 10, angle: 0, boostTimeLeft: 0, targetAngle: 0, teleportCooldown: 0
     };
 
     let input = { x: 0, y: 0, active: false };
@@ -170,6 +207,7 @@
     let accretionParticles = [];
     let boosters = [];
     let gravityWaves = [];
+    let wormholes = [];
     
     let worldRotation = 0;
     let isReversed = false;
@@ -179,8 +217,7 @@
 
     function initStars() {
         stars = [];
-        const count = 200;
-        for (let i = 0; i < count; i++) {
+        for (let i = 0; i < 200; i++) {
             stars.push({
                 x: (Math.random() - 0.5) * 3000,
                 y: (Math.random() - 0.5) * 3000,
@@ -210,14 +247,21 @@
         else if (side === 1) { bx = Math.random() * canvas.width; by = canvas.height + 20; }
         else if (side === 2) { bx = -20; by = Math.random() * canvas.height; }
         else { bx = canvas.width + 20; by = Math.random() * canvas.height; }
-
-        boosters.push({
-            x: bx, y: by, vx: 0, vy: 0, radius: 14, pulse: 0
-        });
+        boosters.push({ x: bx, y: by, vx: 0, vy: 0, radius: 14, pulse: 0 });
     }
 
     function spawnWave() {
         gravityWaves.push({ radius: 10, speed: 5.2, alpha: 1, hasHit: false });
+    }
+
+    function spawnWormhole() {
+        wormholes.push({
+            x: 150 + Math.random() * (canvas.width - 300),
+            y: 150 + Math.random() * (canvas.height - 300),
+            radius: 25,
+            life: 5000, // 5 seconds
+            pulse: 0
+        });
     }
 
     function resize() {
@@ -243,36 +287,59 @@
 
     function triggerShake() {
         container.classList.remove('shake');
-        void container.offsetWidth; // trigger reflow
+        void container.offsetWidth;
         container.classList.add('shake');
     }
 
-    function startGame() {
+    function resetCampaign() {
+        menuEl.classList.remove('hidden');
+        gameOverEl.classList.add('hidden');
+        levelCompleteEl.classList.add('hidden');
+        finalWinEl.classList.add('hidden');
+        gameState = 'MENU';
+        currentLevel = 1;
+        if (animationId) cancelAnimationFrame(animationId);
+    }
+
+    function startLevel(num) {
+        currentLevel = num;
         gameState = 'PLAYING';
         menuEl.classList.add('hidden');
         gameOverEl.classList.add('hidden');
-        winScreenEl.classList.add('hidden');
-        container.classList.remove('shake');
+        levelCompleteEl.classList.add('hidden');
+        finalWinEl.classList.add('hidden');
+        sectorEl.innerText = currentLevel;
         
-        player.x = 80;
-        player.y = 80;
-        player.vx = 7; 
+        player.x = 100;
+        player.y = 100;
+        player.vx = 6; 
         player.vy = 2; 
         player.boostTimeLeft = 0;
+        player.teleportCooldown = 0;
         
         boosters = [];
         gravityWaves = [];
+        wormholes = [];
         worldRotation = 0;
         isReversed = false;
         binaryActive = false;
         startTime = Date.now();
         lastBoosterSpawn = Date.now();
         lastWaveSpawn = Date.now();
+        lastWormholeSpawn = Date.now();
         initAccretionDisk();
         
         if (animationId) cancelAnimationFrame(animationId);
         requestAnimationFrame(gameLoop);
     }
+
+    function retryLevel() {
+        startLevel(currentLevel);
+    }
+
+    nextLevelBtn.onclick = () => {
+        if (currentLevel < 5) startLevel(currentLevel + 1);
+    };
 
     function drawBlackHole(bh, color1, color2) {
         const cx = bh.x;
@@ -308,14 +375,21 @@
     function update() {
         if (gameState !== 'PLAYING') return;
 
+        const config = LEVELS[currentLevel];
         const now = Date.now();
         const timeElapsed = (now - startTime) / 1000;
         const centerX = canvas.width / 2;
         const centerY = canvas.height / 2;
 
-        if (timeElapsed >= WIN_TIME) { 
-            gameState = 'WIN'; 
-            winScreenEl.classList.remove('hidden'); 
+        if (timeElapsed >= config.survival) { 
+            if (currentLevel < 5) {
+                gameState = 'LEVEL_COMPLETE'; 
+                clearSectorNumEl.innerText = currentLevel;
+                levelCompleteEl.classList.remove('hidden');
+            } else {
+                gameState = 'FINAL_WIN';
+                finalWinEl.classList.remove('hidden');
+            }
             return; 
         }
 
@@ -327,24 +401,29 @@
             statusMsgEl.className = isReversed ? "text-xs font-bold mt-1 warning-text font-mono" : "text-xs font-bold mt-1 text-blue-400 font-mono";
         }
         
-        if (timeElapsed > 30) binaryActive = true;
+        if (timeElapsed > config.binaryAt) binaryActive = true;
 
         if (!binaryActive) {
             bh1.x = centerX; bh1.y = centerY;
         } else {
-            const orbitRadius = Math.max(25, 180 - (timeElapsed - 30) * 4);
-            const orbitSpeed = 0.015 + (timeElapsed - 30) * 0.004;
+            const orbitRadius = Math.max(25, 180 - (timeElapsed - config.binaryAt) * 4);
+            const orbitSpeed = 0.015 + (timeElapsed - config.binaryAt) * 0.004;
             bh1.angle += orbitSpeed;
             bh2.angle += orbitSpeed;
             bh1.x = centerX + Math.cos(bh1.angle) * orbitRadius;
             bh1.y = centerY + Math.sin(bh1.angle) * orbitRadius;
             bh2.x = centerX + Math.cos(bh2.angle) * orbitRadius;
             bh2.y = centerY + Math.sin(bh2.angle) * orbitRadius;
+        }
 
-            if (now - lastWaveSpawn > WAVE_SPAWN_RATE - (timeElapsed - 30) * 40) {
-                spawnWave();
-                lastWaveSpawn = now;
-            }
+        if (timeElapsed > config.wavesAt && now - lastWaveSpawn > config.waveFreq) {
+            spawnWave();
+            lastWaveSpawn = now;
+        }
+
+        if (config.wormholes && now - lastWormholeSpawn > config.wormFreq) {
+            spawnWormhole();
+            lastWormholeSpawn = now;
         }
 
         if (now - lastBoosterSpawn > BOOSTER_SPAWN_RATE) { spawnBooster(); lastBoosterSpawn = now; }
@@ -354,25 +433,18 @@
             const dy = bh.y - player.y;
             const distSq = dx * dx + dy * dy;
             const dist = Math.sqrt(distSq);
-            
-            const protection = timeElapsed < 1.0 ? 0.4 : 1.0;
-            const force = (BLACK_HOLE_MASS * (bh.radius/40) * protection) / Math.max(distSq, 800);
+            const protection = timeElapsed < 1.0 ? 0.3 : 1.0;
+            const force = (config.mass * (bh.radius/40) * protection) / Math.max(distSq, 800);
             const angle = Math.atan2(dy, dx);
-            
-            if (!isNaN(force)) {
-                player.vx += Math.cos(angle) * force;
-                player.vy += Math.sin(angle) * force;
-            }
-
+            if (!isNaN(force)) { player.vx += Math.cos(angle) * force; player.vy += Math.sin(angle) * force; }
             if (dist < bh.horizon) {
-                failMsgEl.innerText = binaryActive ? "Vessel lost in binary flux." : "Spaghettification complete.";
+                failMsgEl.innerText = `Vessel lost in Sector ${currentLevel} flux.`;
                 gameState = 'GAMEOVER'; gameOverEl.classList.remove('hidden');
             }
         };
         pullFrom(bh1);
         if (binaryActive) pullFrom(bh2);
 
-        // Control Logic
         player.targetAngle = Math.atan2(input.y - player.y, input.x - player.x);
         player.angle = player.targetAngle;
 
@@ -391,48 +463,84 @@
         if (player.y < buffer) { player.y = buffer; player.vy *= -0.5; }
         if (player.y > canvas.height - buffer) { player.y = canvas.height - buffer; player.vy *= -0.5; }
 
+        // Boosters
         for (let i = boosters.length - 1; i >= 0; i--) {
             let b = boosters[i];
             const dx = centerX - b.x; const dy = centerY - b.y;
             const dist = Math.sqrt(dx*dx + dy*dy);
             b.vx += (dx/dist) * 0.15; b.vy += (dy/dist) * 0.15;
             b.x += b.vx; b.y += b.vy; b.pulse += 0.1;
-            const pdx = b.x - player.x; const pdy = b.y - player.y;
-            if (Math.sqrt(pdx*pdx + pdy*pdy) < player.radius + b.radius) {
+            if (Math.sqrt((b.x-player.x)**2 + (b.y-player.y)**2) < player.radius + b.radius) {
                 player.boostTimeLeft = 3500; boosters.splice(i, 1);
             } else if (dist < 40) boosters.splice(i, 1);
         }
         player.boostTimeLeft = Math.max(0, player.boostTimeLeft - 16);
         boostStatusEl.classList.toggle('hidden', player.boostTimeLeft <= 0);
 
-        // Gravity Waves: CHAOTIC BOUNCE (Non-lethal)
+        // Wormholes
+        if (player.teleportCooldown > 0) player.teleportCooldown -= 16;
+        for (let i = wormholes.length - 1; i >= 0; i--) {
+            let w = wormholes[i];
+            w.life -= 16;
+            w.pulse += 0.05;
+            const dx = player.x - w.x; const dy = player.y - w.y;
+            if (player.teleportCooldown <= 0 && Math.sqrt(dx*dx + dy*dy) < w.radius + 5) {
+                warpFlash.style.opacity = '1';
+                setTimeout(() => warpFlash.style.opacity = '0', 100);
+                
+                // Random safe teleport to edge
+                const edge = Math.floor(Math.random() * 4);
+                if (edge === 0) { player.x = 50; player.y = Math.random() * canvas.height; player.vx = 10; }
+                else if (edge === 1) { player.x = canvas.width - 50; player.y = Math.random() * canvas.height; player.vx = -10; }
+                else if (edge === 2) { player.y = 50; player.x = Math.random() * canvas.width; player.vy = 10; }
+                else { player.y = canvas.height - 50; player.x = Math.random() * canvas.width; player.vy = -10; }
+                
+                player.teleportCooldown = 2000;
+                wormholes.splice(i, 1);
+                continue;
+            }
+            if (w.life <= 0) wormholes.splice(i, 1);
+        }
+
+        // Waves
         for (let i = gravityWaves.length - 1; i >= 0; i--) {
             let w = gravityWaves[i];
             w.radius += w.speed;
             w.alpha -= 0.005;
             if (w.alpha <= 0) { gravityWaves.splice(i, 1); continue; }
-            
-            const dx = player.x - centerX;
-            const dy = player.y - centerY;
+            const dx = player.x - centerX; const dy = player.y - centerY;
             const dist = Math.sqrt(dx*dx + dy*dy);
-            
-            // Kinetic collision with wave ripple
             if (!w.hasHit && Math.abs(dist - w.radius) < 30) {
                 triggerShake();
-                const pushAngle = Math.atan2(dy, dx);
-                // Massive kinetic impulse
-                const impulse = 12; 
-                player.vx += Math.cos(pushAngle) * impulse;
-                player.vy += Math.sin(pushAngle) * impulse;
-                w.hasHit = true; // Only hit once per wave pass
+                player.vx += (dx/dist) * 11; player.vy += (dy/dist) * 11;
+                w.hasHit = true;
             }
         }
 
-        if (isReversed) worldRotation += 0.007;
-        else worldRotation -= 0.002;
-
+        if (isReversed) worldRotation += 0.007; else worldRotation -= 0.002;
         scoreEl.innerText = timeElapsed.toFixed(1);
-        timerToWinEl.innerText = Math.max(0, (WIN_TIME - timeElapsed)).toFixed(0);
+        timerToWinEl.innerText = Math.max(0, (config.survival - timeElapsed)).toFixed(0);
+    }
+
+    function drawWormholes() {
+        wormholes.forEach(w => {
+            const pulse = Math.sin(w.pulse) * 5;
+            ctx.shadowBlur = 20 + pulse; ctx.shadowColor = '#22d3ee';
+            
+            // Outer ring
+            ctx.strokeStyle = '#22d3ee';
+            ctx.lineWidth = 3;
+            ctx.beginPath(); ctx.arc(w.x, w.y, w.radius + pulse, 0, Math.PI * 2); ctx.stroke();
+            
+            // Swirl
+            ctx.fillStyle = 'rgba(34, 211, 238, 0.2)';
+            ctx.beginPath(); ctx.arc(w.x, w.y, w.radius + pulse, 0, Math.PI * 2); ctx.fill();
+            
+            // Core
+            ctx.fillStyle = 'white';
+            ctx.beginPath(); ctx.arc(w.x, w.y, 5, 0, Math.PI * 2); ctx.fill();
+            ctx.shadowBlur = 0;
+        });
     }
 
     function drawWaves() {
@@ -442,7 +550,6 @@
             ctx.strokeStyle = `rgba(147, 51, 234, ${w.alpha * 0.8})`;
             ctx.lineWidth = 12;
             ctx.beginPath(); ctx.arc(centerX, centerY, w.radius, 0, Math.PI * 2); ctx.stroke();
-            
             ctx.strokeStyle = `rgba(192, 132, 252, ${w.alpha * 0.4})`;
             ctx.lineWidth = 4;
             ctx.beginPath(); ctx.arc(centerX, centerY, w.radius - 8, 0, Math.PI * 2); ctx.stroke();
@@ -450,51 +557,33 @@
     }
 
     function drawStars() {
-        ctx.save();
-        ctx.translate(canvas.width/2, canvas.height/2);
-        ctx.rotate(worldRotation);
+        ctx.save(); ctx.translate(canvas.width/2, canvas.height/2); ctx.rotate(worldRotation);
         stars.forEach(s => {
             ctx.fillStyle = `rgba(255, 255, 255, ${s.opacity})`;
             ctx.beginPath(); ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2); ctx.fill();
-            s.opacity += (Math.random() - 0.5) * 0.03;
-            s.opacity = Math.max(0.2, Math.min(0.9, s.opacity));
+            s.opacity += (Math.random() - 0.5) * 0.03; s.opacity = Math.max(0.2, Math.min(0.9, s.opacity));
         });
         ctx.restore();
     }
 
     function drawPlayer() {
         if (input.active) {
-            ctx.beginPath();
-            ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
-            ctx.setLineDash([4, 4]);
-            ctx.moveTo(player.x, player.y);
-            ctx.lineTo(player.x + Math.cos(player.targetAngle) * 80, player.y + Math.sin(player.targetAngle) * 80);
-            ctx.stroke();
-            ctx.setLineDash([]);
+            ctx.beginPath(); ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)'; ctx.setLineDash([4, 4]);
+            ctx.moveTo(player.x, player.y); ctx.lineTo(player.x + Math.cos(player.targetAngle) * 80, player.y + Math.sin(player.targetAngle) * 80);
+            ctx.stroke(); ctx.setLineDash([]);
         }
-
-        ctx.save();
-        ctx.translate(player.x, player.y);
-        ctx.rotate(player.angle);
+        ctx.save(); ctx.translate(player.x, player.y); ctx.rotate(player.angle);
         const isBoosting = player.boostTimeLeft > 0;
-        
         if (input.active) {
             ctx.fillStyle = isBoosting ? '#67e8f9' : '#3b82f6';
-            ctx.shadowBlur = isBoosting ? 25 : 12;
-            ctx.shadowColor = ctx.fillStyle;
-            ctx.beginPath(); ctx.moveTo(-10, 0); 
-            ctx.lineTo(-28 - (isBoosting ? 30 : 15) * Math.random(), 0); 
-            ctx.lineTo(-10, 7); ctx.fill();
+            ctx.shadowBlur = isBoosting ? 25 : 12; ctx.shadowColor = ctx.fillStyle;
+            ctx.beginPath(); ctx.moveTo(-10, 0); ctx.lineTo(-28 - (isBoosting ? 30 : 15) * Math.random(), 0); ctx.lineTo(-10, 7); ctx.fill();
             ctx.shadowBlur = 0;
         }
-
         ctx.fillStyle = isBoosting ? '#cffafe' : 'white';
         if (isBoosting) { ctx.shadowBlur = 20; ctx.shadowColor = '#22d3ee'; }
-        ctx.beginPath(); 
-        ctx.moveTo(14, 0); ctx.lineTo(-10, -9); ctx.lineTo(-6, 0); ctx.lineTo(-10, 9); 
-        ctx.closePath(); ctx.fill();
-        ctx.shadowBlur = 0;
-        ctx.restore();
+        ctx.beginPath(); ctx.moveTo(14, 0); ctx.lineTo(-10, -9); ctx.lineTo(-6, 0); ctx.lineTo(-10, 9); ctx.closePath(); ctx.fill();
+        ctx.shadowBlur = 0; ctx.restore();
     }
 
     function drawBoosters() {
@@ -511,12 +600,10 @@
         ctx.fillStyle = '#020205'; ctx.fillRect(0,0,canvas.width,canvas.height);
         drawStars();
         drawWaves();
+        drawWormholes();
         if (binaryActive) drawBlackHole(bh2, 'rgba(126, 34, 206, 0.45)', 'rgba(55, 48, 163, 0.2)');
         drawBlackHole(bh1, 'rgba(251, 146, 60, 0.45)', 'rgba(99, 102, 241, 0.2)');
-        
-        if (gameState === 'PLAYING') {
-            update(); drawBoosters(); drawPlayer();
-        }
+        if (gameState === 'PLAYING') { update(); drawBoosters(); drawPlayer(); }
         animationId = requestAnimationFrame(gameLoop);
     }
 
